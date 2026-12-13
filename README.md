@@ -56,6 +56,22 @@ middleware := regionalhttp.Middleware(func(r *http.Request, requestLocale string
 
 一元 RPC 沿用 `lang`、`shop-timezone`、`currency-code`、`currency-symbol`、`currency-minor-units`，增加 `shop-locale` 表示门店默认语言。符号按 URL 路径段转义。显式传递的币种信息整体优先，覆盖时请提供完整三项。原文模式只清除展示语言，保留门店默认语言。
 
+## 金额结算
+
+三个结算方法的输入为 `decimal.Decimal`，输出为 `(int64, error)`，两端均使用固定 1/100 刻度。主单位输入先用 `money.Centi` 转换一次，已有内部金额直接传入。使用原始十进制字符串或整数构造金额，经过 `float64` 丢失的精度无法恢复。
+
+| 入口 | 用途 | SGD 12.345 输入 1234.5 | JPY 12.50 输入 1250 |
+| --- | --- | --- | --- |
+| `ExactSettlement` | 校验收款、充值、退款等提交值 | 拒绝 | 拒绝 |
+| `RoundSettlement` | 计算结果四舍五入，恰好一半时远离零 | 1235 | 1300 |
+| `TruncateSettlement` | 仅在明确要求时向零截断 | 1234 | 1200 |
+
+例如 `-12.345` SGD 的内部金额为 `-1234.5`，四舍五入得到 `-1235`，截断得到 `-1234`。已有整数可用 `ValidSettlementAmount` 校验。
+
+- 支持 0、1、2 位小数，结算步长分别为 100、10、1。代码缺失或精度不支持时，结算方法返回 `ErrUnsupportedCurrency`，`SettlementStep()` 返回 0，禁止用作除数。
+- 提交值不符合步长时，严格校验返回 `ErrInvalidPrecision`。结算结果超过 int64 范围时返回 `ErrAmountOverflow`。调用方应处理错误，不能把失败当作零金额。
+- 正负号、额度和合计由业务层校验。折扣、拆零和成本计算保留中间精度，避免逐步舍入。分摊明细合计应等于实付，退款累计不得超过原实付，全退时结清剩余金额。展示字符串不参与记账。
+
 ## 本地验证
 
 ```sh
